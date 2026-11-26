@@ -2,6 +2,8 @@
 
 Keeps human review of a pull request behind a browser run of its browser-visible changes.
 
+AI agents now open a large share of pull requests, and green tests say little about whether the page still works. Reviewers either click through every change themselves or approve UI nobody opened. This gem makes the agent check the change in a real browser first, with evidence, and holds review until it has.
+
 - CI reads each PR and decides whether it changes what a person sees or does in a browser. The decision goes into one PR comment, together with the scenarios a browser run must pass and why each one is needed.
 - When a run is needed and none is published, reviewer requests are taken back and the PR says which command to run.
 - An AI coding agent (Claude Code, Cursor, Codex) runs the scenarios in a real browser with its own browser tool and publishes what it observed, with evidence: screenshots, traces, console errors and failed requests.
