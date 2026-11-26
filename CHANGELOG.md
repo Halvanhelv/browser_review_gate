@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- PR text can no longer close the `<pull_request>` tag of the assessment prompt under json 3.2.
+  json 3.2 stopped escaping `/` in `script_safe` mode, which the prompt relied on; the gem now
+  escapes it itself.
+
 ## 0.5.5
 
 - A draft is gated too. A push to a draft used to skip the workflow, so the new head had no
