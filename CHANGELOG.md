@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.7
+
+- The revision check before a run reads the header as the trace check does: a short SHA names the
+  same commit, and a value that is not a SHA (a version number) is not a revision. 0.5.6 compared the
+  value exactly, so an app sending a short SHA or a version was always refused.
+
 ## 0.5.6
 
 - `verify` and `status` read the app's revision header before a run. When the app serves another

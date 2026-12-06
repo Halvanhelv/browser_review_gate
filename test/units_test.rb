@@ -184,6 +184,9 @@ module BrowserReviewGate
 
       assert_equal "run_and_publish", status.call(HEAD).fetch("next")
       assert_equal "run_and_publish", status.call(nil).fetch("next"), "an app without the header is taken at its word"
+      assert_equal "run_and_publish", status.call(HEAD[0, 7].upcase).fetch("next"), "a short SHA names the same commit"
+      assert_equal "run_and_publish", status.call("v1.2.3").fetch("next"), "a value that is not a SHA is not a revision"
+      assert_equal "serve_local_head", status.call(OLD[0, 7]).fetch("next")
       wrong = status.call(OLD)
       assert_equal "serve_local_head", wrong.fetch("next")
       assert_equal OLD, wrong.dig("environment", "served_revision")

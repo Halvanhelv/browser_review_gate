@@ -127,10 +127,11 @@ module BrowserReviewGate
       details
     end
 
-    # An app that sends no revision header is taken at its word, as before the header existed.
+    # Read as TraceCheck reads it: a short SHA counts, and a value that is not a SHA is not a revision.
+    # An app that sends none is taken at its word, as before the header existed.
     def other_revision?(result)
-      served = result["environment"]["served_revision"].to_s
-      !served.empty? && served != result["local_head"]
+      served = result["environment"]["served_revision"].to_s.strip.downcase[/\A\h{7,40}\z/]
+      served && !result["local_head"].start_with?(served)
     end
 
     def report_instructions
