@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+- `url` and `healthcheck` may use `${NAME}` or `${NAME:-default}`, read from the environment or from
+  the environment's new `env_file` (KEY=VALUE lines, relative to the repository root; a set
+  variable wins). An app whose port differs per checkout, as with one app per git worktree for
+  parallel agents, is checked and opened where it runs. An earlier version reads such a URL as
+  invalid: upgrade the gem in the workflow and on every machine before using it.
+- `ask_to_start_app`, like `serve_local_head`, lets the agent start the app itself when the
+  project's instructions or rules say how. Re-run `browser-review-gate install` to update the playbook.
+
 ## 0.5.8
 
 - `environments.NAME.serve_command`, added in 0.5.6, is removed. Which command an agent may run to

@@ -57,7 +57,7 @@ module BrowserReviewGate
       when "open_pull_request" then "A run is saved for this commit. Open the pull request; it is published then."
       when "serve_local_head" then serve_instructions(status)
       when "ask_to_start_app" then "The #{environment["name"]} environment does not answer at #{environment["url"]}. Ask the person to start it" \
-        "#{environment["start_command"] ? " (#{environment["start_command"]})" : ""}; do not start it yourself."
+        "#{environment["start_command"] ? " (#{environment["start_command"]})" : ""}, unless the project's rules say how you may start it yourself."
       else run_instructions(status)
       end
     end

@@ -53,12 +53,14 @@ module BrowserReviewGate
     TRACE_MODES = %w[off warn require].freeze
     ASSESSMENTS = %w[ci local].freeze
 
-    ENVIRONMENT_KEYS = %w[url healthcheck start_command sign_in].freeze
+    ENVIRONMENT_KEYS = %w[url healthcheck start_command sign_in env_file].freeze
+    # ${NAME} or ${NAME:-default} in url and healthcheck, read from the environment or the environment's env_file.
+    VARIABLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/
     MANDATORY_KEYS = %w[id name why paths matrix].freeze
 
     def self.load(root = Dir.pwd)
       path = File.join(root, PATH)
-      parse(File.exist?(path) ? File.read(path) : "")
+      parse(File.exist?(path) ? File.read(path) : "", root: root)
     end
 
     # Settings as the default branch has them, for local commands run on a PR branch: a pull request
@@ -66,18 +68,21 @@ module BrowserReviewGate
     # checkout when the default branch has no settings yet. Returns [config, source].
     def self.load_trusted(root = Dir.pwd, shell: Shell.new)
       text = shell.call("git", "-C", root, "show", "origin/HEAD:#{PATH}")
-      [ parse(text), "origin/HEAD" ]
+      [ parse(text, root: root), "origin/HEAD" ]
     rescue Error
       [ load(root), "working tree" ]
     end
 
-    def self.parse(text)
-      new(text.to_s.strip.empty? ? {} : YAML.safe_load(text))
+    def self.parse(text, root: Dir.pwd)
+      new(text.to_s.strip.empty? ? {} : YAML.safe_load(text), root)
     rescue Psych::Exception => error
       raise Error, "#{PATH} is not valid YAML: #{error.message}"
     end
 
-    def initialize(data = {})
+    # root is the checkout an environment's env_file is read from.
+    # Positional, not a keyword: callers pass data as a braceless hash, which Ruby would read as keywords.
+    def initialize(data = {}, root = Dir.pwd)
+      @root = root
       data = {} unless data.is_a?(Hash)
       unknown = data.keys - DEFAULTS.keys
       moved = unknown & %w[url start_command sign_in]
@@ -178,8 +183,30 @@ module BrowserReviewGate
         unknown = settings.keys - ENVIRONMENT_KEYS
         raise Error, "#{PATH}: environments.#{name} has unknown keys: #{unknown.join(", ")}" if unknown.any?
 
-        [ name, settings.compact ]
+        [ name, expand_variables(name, settings.compact) ]
       end
+    end
+
+    # An app whose port differs per checkout (parallel agents, one app per git worktree) names it in a variable.
+    # env_file is KEY=VALUE lines, relative to the checkout's root; a set variable wins over it.
+    def expand_variables(name, settings)
+      variables = env_file_variables(settings["env_file"]).merge(ENV.to_h)
+      %w[url healthcheck].each do |key|
+        next unless settings[key].is_a?(String)
+
+        settings = settings.merge(key => settings[key].gsub(VARIABLE) do
+          variables[$1].to_s.empty? ? ($2 || raise(Error, "#{PATH}: environments.#{name}.#{key} uses ${#{$1}}, which is not set")) : variables[$1]
+        end)
+      end
+      settings
+    end
+
+    def env_file_variables(path)
+      path = File.expand_path(path, @root) if path.is_a?(String)
+      return {} unless path && File.file?(path)
+
+      File.readlines(path, chomp: true).filter_map { |line| line.strip.match(/\A(?:export\s+)?([A-Za-z_]\w*)=(.*)\z/)&.captures }
+        .to_h { |key, value| [ key, value.strip.delete_prefix('"').delete_suffix('"') ] }
     end
 
     def validate

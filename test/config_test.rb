@@ -23,6 +23,35 @@ module BrowserReviewGate
       assert_equal "local", Config.new("environments" => { "local" => { "url" => "http://localhost:3000" } }).environment["name"]
     end
 
+    def test_url_takes_the_port_from_the_environment_or_an_env_file
+      settings = { "url" => "https://app.localhost:${APP_PORT:-4000}", "healthcheck" => "https://app.localhost:${APP_PORT:-4000}/up" }
+      config = ->(extra = {}, root = Dir.pwd) { Config.new({ "environments" => { "local" => settings.merge(extra) } }, root).environment }
+
+      with_env("APP_PORT" => nil) do
+        assert_equal "https://app.localhost:4000", config.call["url"]
+        Dir.mktmpdir do |dir|
+          File.write(File.join(dir, "app.env"), "APP_PORT=4007\nOTHER=x\n")
+          Dir.chdir(dir) do
+            assert_equal "https://app.localhost:4007", config.call("env_file" => "app.env")["url"]
+            assert_equal "https://app.localhost:4007/up", config.call("env_file" => "app.env")["healthcheck"]
+            assert_equal "https://app.localhost:4000", config.call("env_file" => "missing.env")["url"]
+          end
+          assert_equal "https://app.localhost:4007", config.call({ "env_file" => "app.env" }, dir)["url"]
+        end
+      end
+      with_env("APP_PORT" => "4009") { assert_equal "https://app.localhost:4009", config.call["url"] }
+      error = assert_raises(Error) { Config.new("environments" => { "local" => { "url" => "https://app.localhost:${NOT_SET_ANYWHERE}" } }) }
+      assert_match "uses ${NOT_SET_ANYWHERE}, which is not set", error.message
+    end
+
+    def with_env(values)
+      before = values.keys.to_h { |name| [ name, ENV[name] ] }
+      values.each { |name, value| ENV[name] = value }
+      yield
+    ensure
+      before.each { |name, value| ENV[name] = value }
+    end
+
     def test_rejects_what_it_would_otherwise_ignore
       [ { "url" => "http://localhost:3000" },
         { "environments" => { "Local" => { "url" => "http://x" } } },

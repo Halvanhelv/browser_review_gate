@@ -77,9 +77,10 @@ assessment: ci                       # ci | local, see "Two modes"
 
 environments:
   local:
-    url: "http://localhost:3000"     # what the agent opens
+    url: "http://localhost:${APP_PORT:-3000}"  # what the agent opens; ${NAME} / ${NAME:-default} from ENV or env_file
     healthcheck: "/up"               # path on url, or a full URL; what verify/doctor ask
     start_command: "bin/dev"         # what the person runs; nothing starts the app automatically
+    env_file: "tmp/app.env"          # optional: KEY=VALUE lines for ${...} in url and healthcheck
     sign_in: "Use the seed accounts from db/seeds.rb"
   staging:
     url: "https://staging.example.com"

@@ -69,7 +69,7 @@ module BrowserReviewGate
       assert_equal "ask_to_start_app", outcome
       assert_equal 3, Verify.exit_status(outcome)
       assert_equal [ "http://localhost:3000/up" ], probed
-      assert_includes Verify.describe(outcome, status), "do not start it yourself"
+      assert_includes Verify.describe(outcome, status), "unless the project's rules say how you may start it yourself"
 
       outcome, status = verify(FakeGitHub.new(comments: [ assessment_comment ]), config).run(number: 123)
       assert_equal [ "run_and_publish", 2 ], [ outcome, Verify.exit_status(outcome) ]
