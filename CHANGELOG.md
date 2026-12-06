@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.6
 
 - `verify` and `status` read the app's revision header before a run. When the app serves another
   commit than the checkout's HEAD, the outcome is `serve_local_head` (exit 3) instead of a run, so
