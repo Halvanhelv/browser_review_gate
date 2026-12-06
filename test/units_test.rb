@@ -174,6 +174,36 @@ module BrowserReviewGate
       assert_equal false, stopped.dig("environment", "reachable")
     end
 
+    def test_status_refuses_a_run_against_an_app_that_serves_another_commit
+      environment = { "url" => "http://localhost:3000", "start_command" => "bin/dev" }
+      status = lambda do |served, serve_command: nil|
+        config = Config.new("environments" => { "local" => environment.merge("serve_command" => serve_command).compact })
+        Status.new(github: FakeGitHub.new(comments: [ assessment_comment ]), config: config, shell: FakeShell.new,
+          probe: ->(_url) { true }, revision_probe: ->(_url) { served }).to_h(123)
+      end
+
+      assert_equal "run_and_publish", status.call(HEAD).fetch("next")
+      assert_equal "run_and_publish", status.call(nil).fetch("next"), "an app without the header is taken at its word"
+      wrong = status.call(OLD)
+      assert_equal "serve_local_head", wrong.fetch("next")
+      assert_equal OLD, wrong.dig("environment", "served_revision")
+      assert_match "Ask the person to serve this checkout (bin/dev)", Verify.describe("serve_local_head", wrong)
+      assert_match "Run `bin/docker-serve` from this checkout",
+        Verify.describe("serve_local_head", status.call(OLD, serve_command: "bin/docker-serve"))
+      assert_equal 3, Verify.exit_status("serve_local_head")
+    end
+
+    def test_shell_output_is_utf8_whatever_the_locale
+      before = Encoding.default_external
+      Encoding.default_external = Encoding::US_ASCII
+      output = Shell.new.call("printf", "caf\\303\\251")
+
+      assert_equal Encoding::UTF_8, output.encoding
+      assert_equal "café", output.strip
+    ensure
+      Encoding.default_external = before
+    end
+
     def with_env(values)
       before = values.keys.to_h { |name| [ name, ENV[name] ] }
       values.each { |name, value| ENV[name] = value }

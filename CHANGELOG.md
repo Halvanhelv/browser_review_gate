@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `verify` and `status` read the app's revision header before a run. When the app serves another
+  commit than the checkout's HEAD, the outcome is `serve_local_head` (exit 3) instead of a run, so
+  a run can no longer test code that was not checked out. An app without the header is taken at its
+  word, as before.
+- `environments.NAME.serve_command`: the one command an agent may run itself to make the running app
+  serve its checkout, for example a script that points a Docker stack at a git worktree. Without it,
+  the agent asks the person, as for `ask_to_start_app`.
+- The command no longer crashes with `invalid byte sequence in US-ASCII` when the shell has no UTF-8
+  locale: `gh` and `git` output and the files it reads are UTF-8.
+
 - PR text can no longer close the `<pull_request>` tag of the assessment prompt under json 3.2.
   json 3.2 stopped escaping `/` in `script_safe` mode, which the prompt relied on; the gem now
   escapes it itself.

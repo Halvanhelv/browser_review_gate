@@ -9,13 +9,15 @@ module BrowserReviewGate
   class Status
     RUN_STEPS = %w[run_and_publish run_and_save].freeze
 
-    # `probe` takes a URL and says whether something answers there.
-    def initialize(github:, config: Config.new, shell: Shell.new, probe: nil, prompts: Prompts.new)
+    # `probe` takes a URL and says whether something answers there; `revision_probe` takes a URL and
+    # returns the revision header of the answer, or nil.
+    def initialize(github:, config: Config.new, shell: Shell.new, probe: nil, revision_probe: nil, prompts: Prompts.new)
       @prompts = prompts
       @github = github
       @config = config
       @shell = shell
       @probe = probe || Status.method(:answers?)
+      @revision_probe = revision_probe || ->(url) { Status.header_at(url, config.provenance["revision_header"]) }
     end
 
     def to_h(number = nil, environment: nil)
@@ -29,6 +31,8 @@ module BrowserReviewGate
       result["report"] = report_instructions
       # The agent never starts the app itself: a person decides what runs on their machine.
       result["next"] = "ask_to_start_app" if RUN_STEPS.include?(result["next"]) && result["environment"]["reachable"] == false
+      # The app answers, but names another commit: a run there would test the wrong code.
+      result["next"] = "serve_local_head" if RUN_STEPS.include?(result["next"]) && other_revision?(result)
       result
     end
 
@@ -117,9 +121,16 @@ module BrowserReviewGate
       environment = @config.environment(name)
       return { "name" => nil, "reachable" => nil, "note" => "No environment is configured in #{Config::PATH}." } unless environment
 
-      details = environment.slice("name", "url", "healthcheck", "start_command", "sign_in")
+      details = environment.slice("name", "url", "healthcheck", "start_command", "serve_command", "sign_in")
       details["reachable"] = environment["url"] ? @probe.call(Status.healthcheck_url(environment)) : nil
+      details["served_revision"] = @revision_probe.call(Status.healthcheck_url(environment)) if details["reachable"]
       details
+    end
+
+    # An app that sends no revision header is taken at its word, as before the header existed.
+    def other_revision?(result)
+      served = result["environment"]["served_revision"].to_s
+      !served.empty? && served != result["local_head"]
     end
 
     def report_instructions

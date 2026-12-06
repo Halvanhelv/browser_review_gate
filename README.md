@@ -80,6 +80,7 @@ environments:
     url: "http://localhost:3000"     # what the agent opens
     healthcheck: "/up"               # path on url, or a full URL; what verify/doctor ask
     start_command: "bin/dev"         # what the person runs; nothing starts the app automatically
+    serve_command: "bin/docker-serve"  # optional: the one command the agent may run to serve its checkout
     sign_in: "Use the seed accounts from db/seeds.rb"
   staging:
     url: "https://staging.example.com"
@@ -142,6 +143,8 @@ Off by default. A report is the agent's account; `provenance.trace` lets the gem
    ```
 
    It adds `X-App-Revision: <HEAD SHA>` to every response and follows new commits without a restart. Any other way of sending the header works too; name it in `provenance.revision_header`.
+
+   `verify` and `status` read the header before a run too, whatever `trace` is: when the app names another commit than the checkout's HEAD, the outcome is `serve_local_head` instead of a run, so an agent never tests code it did not check out. With `serve_command` set on the environment, the agent runs it and starts again; without it, it asks the person.
 2. Set `provenance.trace` to `warn` (results shown in the PR) or `require` (a passing case counts only with a verified trace). `doctor` checks that the app sends the header and that it matches the checkout.
 3. The agent records a trace per case and lists it as `evidence.trace`: a Playwright `trace.zip`, the `.network` log Playwright MCP writes with `browser_start_tracing`/`browser_stop_tracing` (start the MCP server with `--caps devtools`), or a HAR network log (`.har`). HAR is a standard format that Playwright, Chrome DevTools ("Save all as HAR") and many other tools write, so the check does not need Playwright itself. A browser tool that can save neither cannot satisfy `require`; `doctor` and `verify` warn about it before a run.
 

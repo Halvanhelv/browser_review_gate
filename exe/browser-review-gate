@@ -1,5 +1,8 @@
 #!/usr/bin/env ruby
 
+# Files and command output are UTF-8 even when the shell locale is not (LANG unset reads as US-ASCII).
+Encoding.default_external = Encoding::UTF_8
+
 require_relative "../lib/browser_review_gate"
 
 exit BrowserReviewGate::CLI.new(ARGV).run

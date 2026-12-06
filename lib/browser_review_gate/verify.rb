@@ -8,7 +8,7 @@ module BrowserReviewGate
     EXIT = {
       "nothing" => 0, "published" => 0, "saved" => 0,
       "run_and_publish" => 2, "run_and_save" => 2,
-      "ask_to_start_app" => 3,
+      "ask_to_start_app" => 3, "serve_local_head" => 3,
       "request_assessment" => 4, "assessment_requested" => 4,
       "check_out_pr_head" => 5, "open_pull_request" => 5,
       "publish_saved" => 6, "not_verified" => 7
@@ -55,9 +55,20 @@ module BrowserReviewGate
       when "request_assessment" then "PR #{status["pull_request"]} has no assessment yet. Run verify without --no-request to ask CI for one."
       when "check_out_pr_head" then "Check out the PR head (#{status["pr_head"]}) with a clean worktree, then run verify again."
       when "open_pull_request" then "A run is saved for this commit. Open the pull request; it is published then."
+      when "serve_local_head" then serve_instructions(status)
       when "ask_to_start_app" then "The #{environment["name"]} environment does not answer at #{environment["url"]}. Ask the person to start it" \
         "#{environment["start_command"] ? " (#{environment["start_command"]})" : ""}; do not start it yourself."
       else run_instructions(status)
+      end
+    end
+
+    def self.serve_instructions(status)
+      environment = status["environment"] || {}
+      served = "#{environment["url"]} serves #{environment["served_revision"]}, not this checkout's HEAD (#{status["local_head"]})."
+      if environment["serve_command"]
+        "#{served} Run `#{environment["serve_command"]}` from this checkout, then run verify again."
+      else
+        "#{served} Ask the person to serve this checkout#{environment["start_command"] ? " (#{environment["start_command"]})" : ""}; do not restart the app yourself."
       end
     end
 

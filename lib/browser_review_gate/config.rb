@@ -53,7 +53,7 @@ module BrowserReviewGate
     TRACE_MODES = %w[off warn require].freeze
     ASSESSMENTS = %w[ci local].freeze
 
-    ENVIRONMENT_KEYS = %w[url healthcheck start_command sign_in].freeze
+    ENVIRONMENT_KEYS = %w[url healthcheck start_command serve_command sign_in].freeze
     MANDATORY_KEYS = %w[id name why paths matrix].freeze
 
     def self.load(root = Dir.pwd)
