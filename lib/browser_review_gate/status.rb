@@ -121,7 +121,7 @@ module BrowserReviewGate
       environment = @config.environment(name)
       return { "name" => nil, "reachable" => nil, "note" => "No environment is configured in #{Config::PATH}." } unless environment
 
-      details = environment.slice("name", "url", "healthcheck", "start_command", "serve_command", "sign_in")
+      details = environment.slice("name", "url", "healthcheck", "start_command", "sign_in")
       details["reachable"] = environment["url"] ? @probe.call(Status.healthcheck_url(environment)) : nil
       details["served_revision"] = @revision_probe.call(Status.healthcheck_url(environment)) if details["reachable"]
       details

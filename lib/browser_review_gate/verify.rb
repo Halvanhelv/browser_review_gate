@@ -64,12 +64,9 @@ module BrowserReviewGate
 
     def self.serve_instructions(status)
       environment = status["environment"] || {}
-      served = "#{environment["url"]} serves #{environment["served_revision"]}, not this checkout's HEAD (#{status["local_head"]})."
-      if environment["serve_command"]
-        "#{served} Run `#{environment["serve_command"]}` from this checkout, then run verify again."
-      else
-        "#{served} Ask the person to serve this checkout#{environment["start_command"] ? " (#{environment["start_command"]})" : ""}; do not restart the app yourself."
-      end
+      "#{environment["url"]} serves #{environment["served_revision"]}, not this checkout's HEAD (#{status["local_head"]}). " \
+        "The app must run from this checkout#{environment["start_command"] ? " (#{environment["start_command"]})" : ""}: ask the person " \
+        "to restart it, unless the project's rules say how you may do it yourself. Then run verify again."
     end
 
     def self.run_instructions(status)

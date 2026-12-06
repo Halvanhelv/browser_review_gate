@@ -176,8 +176,8 @@ module BrowserReviewGate
 
     def test_status_refuses_a_run_against_an_app_that_serves_another_commit
       environment = { "url" => "http://localhost:3000", "start_command" => "bin/dev" }
-      status = lambda do |served, serve_command: nil|
-        config = Config.new("environments" => { "local" => environment.merge("serve_command" => serve_command).compact })
+      status = lambda do |served|
+        config = Config.new("environments" => { "local" => environment })
         Status.new(github: FakeGitHub.new(comments: [ assessment_comment ]), config: config, shell: FakeShell.new,
           probe: ->(_url) { true }, revision_probe: ->(_url) { served }).to_h(123)
       end
@@ -190,9 +190,7 @@ module BrowserReviewGate
       wrong = status.call(OLD)
       assert_equal "serve_local_head", wrong.fetch("next")
       assert_equal OLD, wrong.dig("environment", "served_revision")
-      assert_match "Ask the person to serve this checkout (bin/dev)", Verify.describe("serve_local_head", wrong)
-      assert_match "Run `bin/docker-serve` from this checkout",
-        Verify.describe("serve_local_head", status.call(OLD, serve_command: "bin/docker-serve"))
+      assert_match "The app must run from this checkout (bin/dev): ask the person", Verify.describe("serve_local_head", wrong)
       assert_equal 3, Verify.exit_status("serve_local_head")
     end
 

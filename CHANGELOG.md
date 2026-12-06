@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.8
+
+- `environments.NAME.serve_command`, added in 0.5.6, is removed. Which command an agent may run to
+  restart the app is a project's own rule: on `serve_local_head` the agent asks the person, unless the
+  project's instructions or `.github/browser-review-gate/rules.md` say how it may do that itself.
+  Re-run `browser-review-gate install` to update the playbook.
+
 ## 0.5.7
 
 - The revision check before a run reads the header as the trace check does: a short SHA names the

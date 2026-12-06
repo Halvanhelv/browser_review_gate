@@ -6,10 +6,7 @@
 
 # Where the app runs for a browser run. The agent opens `url`; `healthcheck` (a path on `url`, or a
 # full URL) is what `verify`, `status` and `doctor` ask to see whether the app answers. Nobody starts
-# the app automatically: `start_command` is what the person runs. `serve_command` (optional) is the one
-# command the agent may run itself, from its checkout, to make a running app serve that checkout's code
-# (for example a script that points a Docker stack at a git worktree); verify asks for it when the app's
-# revision header names another commit. `sign_in` is a hint such as "use the
+# the app automatically: `start_command` is what the person runs. `sign_in` is a hint such as "use the
 # seed account from db/seeds.rb"; never put real credentials here, this file is in the repository.
 # A cloud agent cannot reach localhost: give it an environment with a URL it can reach (staging, a
 # preview deployment) and select it with `--environment`.
