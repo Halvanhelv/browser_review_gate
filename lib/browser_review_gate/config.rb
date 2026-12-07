@@ -114,7 +114,10 @@ module BrowserReviewGate
       return if name.nil?
       raise Error, "Unknown environment #{name.inspect}; #{PATH} defines: #{environments.keys.join(", ")}" unless environments.key?(name)
 
-      environments.fetch(name).merge("name" => name)
+      settings = environments.fetch(name)
+      raise Error, settings["unresolved"] if settings["unresolved"]
+
+      settings.merge("name" => name)
     end
 
     def skip?(author:, branch:)
@@ -188,29 +191,47 @@ module BrowserReviewGate
     end
 
     # An app whose port differs per checkout (parallel agents, one app per git worktree) names it in a variable.
-    # env_file is KEY=VALUE lines, relative to the checkout's root; a set variable wins over it.
+    # env_file is KEY=VALUE lines, relative to the checkout's root; a set variable wins over it. An environment whose
+    # variable is missing fails only when it is used, so another environment, and CI, keep working.
     def expand_variables(name, settings)
-      variables = env_file_variables(settings["env_file"]).merge(ENV.to_h)
+      variables = env_file_variables(name, settings["env_file"]).merge(ENV.to_h)
       %w[url healthcheck].each do |key|
         next unless settings[key].is_a?(String)
 
         settings = settings.merge(key => settings[key].gsub(VARIABLE) do
-          variables[$1].to_s.empty? ? ($2 || raise(Error, "#{PATH}: environments.#{name}.#{key} uses ${#{$1}}, which is not set")) : variables[$1]
+          next variables[$1] unless variables[$1].to_s.empty?
+
+          $2 || raise(Error, "#{PATH}: environments.#{name}.#{key} uses ${#{$1}}, which is empty or not set")
         end)
       end
       settings
+    rescue Error => error
+      settings.merge("unresolved" => error.message)
     end
 
-    def env_file_variables(path)
-      path = File.expand_path(path, @root) if path.is_a?(String)
-      return {} unless path && File.file?(path)
+    # Values from the file are limited to what a host or port holds: the file sits in the working tree, which a pull
+    # request can change, while the URL around it comes from the default branch.
+    def env_file_variables(name, path)
+      return {} unless path.is_a?(String)
 
-      File.readlines(path, chomp: true).filter_map { |line| line.strip.match(/\A(?:export\s+)?([A-Za-z_]\w*)=(.*)\z/)&.captures }
-        .to_h { |key, value| [ key, value.strip.delete_prefix('"').delete_suffix('"') ] }
+      full = File.expand_path(path, @root)
+      raise Error, "#{PATH}: environments.#{name}.env_file must stay inside the repository" unless full.start_with?(File.join(@root, ""))
+      return {} unless File.file?(full)
+
+      File.readlines(full, chomp: true).filter_map { |line| line.strip.match(/\A(?:export\s+)?([A-Za-z_]\w*)=(.*)\z/)&.captures }
+        .to_h do |key, value|
+          value = value.strip
+          value = value =~ /\A(["'])(.*)\1\z/ ? $2 : value.sub(/\s+#.*\z/, "")
+          raise Error, "#{PATH}: #{path} sets #{key} to a value that is not a host name or port" unless value.match?(/\A[\w.-]*\z/)
+
+          [ key, value ]
+        end
     end
 
     def validate
       environments.each do |name, settings|
+        next if settings["unresolved"]
+
         url = settings["url"]
         raise Error, "#{PATH}: environments.#{name}.url must be an http(s) URL" unless url.nil? || Config.http_url?(url)
 
@@ -220,7 +241,8 @@ module BrowserReviewGate
         end
       end
       raise Error, "#{PATH}: assessment must be ci or local" unless ASSESSMENTS.include?(assessment)
-      environment # the configured default must exist
+      default = verification["environment"]
+      raise Error, "Unknown environment #{default.inspect}; #{PATH} defines: #{environments.keys.join(", ")}" if default && !environments.key?(default)
       validate_flags
       validate_evidence
       validate_provenance

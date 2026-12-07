@@ -128,8 +128,11 @@ module BrowserReviewGate
     end
 
     # Read as TraceCheck reads it: a short SHA counts, and a value that is not a SHA is not a revision.
-    # An app that sends none is taken at its word, as before the header existed.
+    # An app that sends none is taken at its word, as before the header existed. Only an app started from the
+    # checkout (one with a start_command) must serve its HEAD: a deployed environment serves what was deployed.
     def other_revision?(result)
+      return false unless result["environment"]["start_command"]
+
       served = result["environment"]["served_revision"].to_s.strip.downcase[/\A\h{7,40}\z/]
       served && !result["local_head"].start_with?(served)
     end

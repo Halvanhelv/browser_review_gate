@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.1
+
+- An environment whose `${...}` variable is missing fails only when it is used: other environments,
+  `doctor` and CI keep working.
+- The revision check applies only to an environment with a `start_command` (an app started from the
+  checkout); a deployed environment such as staging serves what was deployed and runs as before 0.5.6.
+- `serve_local_head` exits with 8, apart from `ask_to_start_app` (3).
+- `env_file`: inline comments and single quotes are read as dotenv writes them; the file must sit inside
+  the repository, and its values may only hold a host name or port, since a pull request can change it.
+
 ## 0.6.0
 
 - `url` and `healthcheck` may use `${NAME}` or `${NAME:-default}`, read from the environment or from

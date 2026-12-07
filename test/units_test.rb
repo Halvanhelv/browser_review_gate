@@ -191,7 +191,9 @@ module BrowserReviewGate
       assert_equal "serve_local_head", wrong.fetch("next")
       assert_equal OLD, wrong.dig("environment", "served_revision")
       assert_match "The app must run from this checkout (bin/dev): ask the person", Verify.describe("serve_local_head", wrong)
-      assert_equal 3, Verify.exit_status("serve_local_head")
+      assert_equal 8, Verify.exit_status("serve_local_head")
+      environment.delete("start_command")
+      assert_equal "run_and_publish", status.call(OLD).fetch("next"), "a deployed environment serves what was deployed"
     end
 
     def test_shell_output_is_utf8_whatever_the_locale

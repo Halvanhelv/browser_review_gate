@@ -8,7 +8,7 @@ module BrowserReviewGate
     EXIT = {
       "nothing" => 0, "published" => 0, "saved" => 0,
       "run_and_publish" => 2, "run_and_save" => 2,
-      "ask_to_start_app" => 3, "serve_local_head" => 3,
+      "ask_to_start_app" => 3, "serve_local_head" => 8,
       "request_assessment" => 4, "assessment_requested" => 4,
       "check_out_pr_head" => 5, "open_pull_request" => 5,
       "publish_saved" => 6, "not_verified" => 7

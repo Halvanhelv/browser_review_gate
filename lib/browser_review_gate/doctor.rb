@@ -132,6 +132,7 @@ module BrowserReviewGate
       return add("environments", "WARN", "no environment is configured", "Add environments.local.url in #{Config::PATH}") if config.environments.empty?
 
       config.environments.each do |name, settings|
+        next add("environment #{name}", "WARN", settings["unresolved"]) if settings["unresolved"]
         next add("environment #{name}", "WARN", "no url", "Set environments.#{name}.url") unless settings["url"]
 
         url = Status.healthcheck_url(settings.merge("name" => name))

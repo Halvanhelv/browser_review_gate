@@ -40,8 +40,31 @@ module BrowserReviewGate
         end
       end
       with_env("APP_PORT" => "4009") { assert_equal "https://app.localhost:4009", config.call["url"] }
-      error = assert_raises(Error) { Config.new("environments" => { "local" => { "url" => "https://app.localhost:${NOT_SET_ANYWHERE}" } }) }
-      assert_match "uses ${NOT_SET_ANYWHERE}, which is not set", error.message
+    end
+
+    def test_a_missing_variable_fails_only_the_environment_that_uses_it
+      config = Config.new("environments" => { "local" => { "url" => "https://app.localhost:${NOT_SET_ANYWHERE}" },
+                                              "staging" => { "url" => "https://staging.example.com" } })
+
+      assert_equal "https://staging.example.com", config.environment("staging")["url"]
+      error = assert_raises(Error) { config.environment("local") }
+      assert_match "uses ${NOT_SET_ANYWHERE}, which is empty or not set", error.message
+    end
+
+    def test_env_file_values_are_read_as_dotenv_writes_them_and_limited_to_a_host_or_port
+      Dir.mktmpdir do |dir|
+        settings = ->(file) { { "environments" => { "local" => { "url" => "https://${HOST:-app.localhost}:${APP_PORT:-4000}", "env_file" => file } } } }
+        url = ->(text) { File.write(File.join(dir, "app.env"), text); Config.new(settings.call("app.env"), dir).environment["url"] }
+
+        with_env("APP_PORT" => nil, "HOST" => nil) do
+          assert_equal "https://app.localhost:4002", url.call("# ports\nAPP_PORT=4002 # the worktree's\n")
+          assert_equal "https://app.localhost:4003", url.call("APP_PORT='4003'\n")
+          assert_equal "https://app.localhost:4004", url.call("export APP_PORT=\"4004\"\n")
+          assert_raises(Error) { url.call("HOST=evil.example/x?\n") }
+          error = assert_raises(Error) { Config.new(settings.call("../outside.env"), dir).environment }
+          assert_match "must stay inside the repository", error.message
+        end
+      end
     end
 
     def with_env(values)
