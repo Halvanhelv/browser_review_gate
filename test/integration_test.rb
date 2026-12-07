@@ -108,6 +108,13 @@ module BrowserReviewGate
       assert_includes state.fetch("comments").last.fetch("body"), "Not verified"
     end
 
+    def test_ci_reads_the_checked_out_settings_where_actions_checkout_sets_no_origin_head
+      git("remote", "add", "origin", @repo)
+      update_state("open" => true, "head" => head, "files" => [ file("app/views/home.erb") ])
+
+      run!("ci", "7", login: "github-actions[bot]")
+    end
+
     private
 
     def head = git("rev-parse", "HEAD").strip

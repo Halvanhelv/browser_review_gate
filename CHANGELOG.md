@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+## 0.7.0
+
+Breaking: local commands read the settings from the default branch and need `origin/HEAD` (see below).
+
+- A `${...}` variable that gives no valid URL fails only its environment, as a missing one does.
+- `status` and `verify` fail on an environment with a missing variable only when the next step is a run.
+- `env_file`: values may only be port numbers (a host from it could send the agent elsewhere); lines the URL does
+  not use are ignored, so an ordinary `.env` works; a link out of the repository is refused.
+- A variable set to an empty value, in ENV or in `env_file`, falls back to the next source, then to the default.
+- An `env_file` that cannot be read, or is binary (NUL bytes, such as UTF-16), fails its environment instead of every command;
+  a byte-order mark is ignored; a port must be 1 to 65535.
+- A leftover `serve_command` (0.5.6, 0.5.7) is reported as removed, not as an unknown key.
+- `status` and `verify` read the revision header only from environments with a `start_command`.
+- Local commands use the checkout's settings, which a pull request controls, only when there is no `origin` or the
+  default branch has no settings file. Unreadable settings there, a missing `origin/HEAD` (run
+  `git remote set-head origin --auto`) or any other git failure is an error instead.
+  `ci` reads the checked-out base branch, as before. `doctor` checks the settings local commands read, and their
+  environments. `origin/HEAD` is looked up exactly (`refs/remotes/origin/HEAD`), so a branch or tag of that name never stands in for it.
+- A settings file with only comments is empty settings; one that is not a mapping is an error.
+- An environment whose `url` or `healthcheck` is not a string fails at load, variables or not.
+- In `env_file` the last line of a key wins, as in dotenv. `doctor` compares the revision header with the checkout
+  only for environments with a `start_command`.
+- `env_file` comments follow dotenv: `#` right after a closing quote or inside an unquoted value starts a comment.
+- `env_file` accepts spaces around `=`. One that is not a path inside the repository, or names a folder, is an error.
+
 ## 0.6.1
 
 - An environment whose `${...}` variable is missing fails only when it is used: other environments,

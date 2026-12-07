@@ -1,3 +1,4 @@
+require "pathname"
 require "uri"
 require "yaml"
 
@@ -63,18 +64,32 @@ module BrowserReviewGate
       parse(File.exist?(path) ? File.read(path) : "", root: root)
     end
 
-    # Settings as the default branch has them, for local commands run on a PR branch: a pull request
-    # must not point the agent at another URL or loosen the policy for its own run. Falls back to the
-    # checkout when the default branch has no settings yet. Returns [config, source].
+    # The default branch's settings, so a pull request cannot redirect or loosen its own run. The checkout's only when
+    # there is no origin or that branch has no settings file; any other failure raises. Returns [config, source].
+    TRUSTED_REF = "refs/remotes/origin/HEAD" # Looked up exactly: git falls back to a branch or tag of that name.
+
     def self.load_trusted(root = Dir.pwd, shell: Shell.new)
-      text = shell.call("git", "-C", root, "show", "origin/HEAD:#{PATH}")
-      [ parse(text, root: root), "origin/HEAD" ]
-    rescue Error
-      [ load(root), "working tree" ]
+      git = ->(*args) { shell.call("git", "-C", root, *args) }
+      return [ load(root), "working tree" ] unless git.call("remote").split.include?("origin")
+
+      commit = begin
+        git.call("show-ref", "--verify", "--hash", TRUSTED_REF).strip
+      rescue Error
+        raise Error, "origin/HEAD is not set, so #{PATH} cannot be read from the default branch; run " \
+                     "`git remote set-head origin --auto` (in a single-branch clone, first " \
+                     "`git remote set-branches --add origin <default branch> && git fetch origin`)"
+      end
+      return [ load(root), "working tree" ] if git.call("ls-tree", "--name-only", commit, "--", PATH).strip.empty?
+
+      [ parse(git.call("show", "#{commit}:#{PATH}"), root: root), "origin/HEAD" ]
     end
 
     def self.parse(text, root: Dir.pwd)
-      new(text.to_s.strip.empty? ? {} : YAML.safe_load(text), root)
+      data = YAML.safe_load(text.to_s)
+      data = {} if data.nil?
+      raise Error, "#{PATH} must be a mapping of settings" unless data.is_a?(Hash)
+
+      new(data, root)
     rescue Psych::Exception => error
       raise Error, "#{PATH} is not valid YAML: #{error.message}"
     end
@@ -115,7 +130,7 @@ module BrowserReviewGate
       raise Error, "Unknown environment #{name.inspect}; #{PATH} defines: #{environments.keys.join(", ")}" unless environments.key?(name)
 
       settings = environments.fetch(name)
-      raise Error, settings["unresolved"] if settings["unresolved"]
+      raise Unresolved, settings["unresolved"] if settings["unresolved"]
 
       settings.merge("name" => name)
     end
@@ -183,63 +198,91 @@ module BrowserReviewGate
         raise Error, "#{PATH}: environment name #{name.inspect} must be lowercase letters, digits, - or _" unless name.is_a?(String) && NAME_PATTERN.match?(name)
         raise Error, "#{PATH}: environments.#{name} must be a mapping" unless settings.is_a?(Hash)
 
+        if settings.key?("serve_command")
+          raise Error, "#{PATH}: environments.#{name}.serve_command was removed in 0.5.8; the project rules say what an agent may run"
+        end
         unknown = settings.keys - ENVIRONMENT_KEYS
         raise Error, "#{PATH}: environments.#{name} has unknown keys: #{unknown.join(", ")}" if unknown.any?
+        file = settings["env_file"]
+        clean = Pathname.new(file).cleanpath.to_s if file.is_a?(String) && !file.include?("\0")
+        unless file.nil? || (clean && !clean.start_with?("/", "~", "../") && !%w[. ..].include?(clean))
+          raise Error, "#{PATH}: environments.#{name}.env_file must be a path inside the repository"
+        end
 
         [ name, expand_variables(name, settings.compact) ]
       end
     end
 
-    # An app whose port differs per checkout (parallel agents, one app per git worktree) names it in a variable.
-    # env_file is KEY=VALUE lines, relative to the checkout's root; a set variable wins over it. An environment whose
-    # variable is missing fails only when it is used, so another environment, and CI, keep working.
+    # A port that differs per checkout (one app per git worktree) comes from ENV or env_file, ENV first. A missing or
+    # wrong value fails only its environment, when it is used, so the others and CI keep working.
     def expand_variables(name, settings)
-      variables = env_file_variables(name, settings["env_file"]).merge(ENV.to_h)
+      used = %w[url healthcheck].flat_map { |key| settings[key].to_s.scan(VARIABLE).map(&:first) }
+      return settings if used.empty?
+
+      # A wrong type, or a value without variables, is checked now; one with variables only once they are known.
       %w[url healthcheck].each do |key|
-        next unless settings[key].is_a?(String)
-
-        settings = settings.merge(key => settings[key].gsub(VARIABLE) do
-          next variables[$1] unless variables[$1].to_s.empty?
-
-          $2 || raise(Error, "#{PATH}: environments.#{name}.#{key} uses ${#{$1}}, which is empty or not set")
-        end)
+        raise Error, "#{PATH}: environments.#{name}.#{key} must be a string" unless settings[key].nil? || settings[key].is_a?(String)
       end
-      settings
+      check_environment(name, settings.slice(*%w[url healthcheck].reject { |key| settings[key].to_s.match?(VARIABLE) }))
+      resolve_variables(name, settings, used)
+    end
+
+    def resolve_variables(name, settings, used)
+      set = ENV.to_h.reject { |_, value| value.empty? }
+      variables = env_file_variables(name, settings["env_file"], used - set.keys).merge(set)
+      expanded = %w[url healthcheck].select { |key| settings[key].is_a?(String) }.to_h do |key|
+        [ key, settings[key].gsub(VARIABLE) do
+          variables[$1] || $2 || raise(Error, "#{PATH}: environments.#{name}.#{key} uses ${#{$1}}, which is empty or not set")
+        end ]
+      end
+      check_environment(name, settings.merge(expanded))
     rescue Error => error
       settings.merge("unresolved" => error.message)
     end
 
-    # Values from the file are limited to what a host or port holds: the file sits in the working tree, which a pull
-    # request can change, while the URL around it comes from the default branch.
-    def env_file_variables(name, path)
-      return {} unless path.is_a?(String)
+    # The file sits in the working tree, which a pull request can change, while the URL around its values comes from
+    # the default branch: so it may only give port numbers, and only from inside the repository.
+    def env_file_variables(name, path, used)
+      return {} unless path.is_a?(String) && used.any?
 
-      full = File.expand_path(path, @root)
-      raise Error, "#{PATH}: environments.#{name}.env_file must stay inside the repository" unless full.start_with?(File.join(@root, ""))
-      return {} unless File.file?(full)
+      root = File.expand_path(@root)
+      full = File.expand_path(path, root)
+      inside = ->(file, folder) { file.start_with?(File.join(folder, "")) }
+      raise Error, "#{PATH}: environments.#{name}.env_file must stay inside the repository" unless inside.call(full, root)
+      return {} unless File.exist?(full)
+      raise Error, "#{PATH}: #{path} is not a file" unless File.file?(full)
 
-      File.readlines(full, chomp: true).filter_map { |line| line.strip.match(/\A(?:export\s+)?([A-Za-z_]\w*)=(.*)\z/)&.captures }
-        .to_h do |key, value|
+      raise Error, "#{PATH}: environments.#{name}.env_file must stay inside the repository" unless inside.call(File.realpath(full), File.realpath(root))
+
+      text = File.binread(full).delete_prefix("\xEF\xBB\xBF".b)
+      raise Error, "#{PATH}: #{path} is binary (UTF-16?), not KEY=VALUE text" if text.include?("\0")
+
+      text.scrub.lines(chomp: true).filter_map { |line| line.strip.match(/\A(?:export\s+)?([A-Za-z_]\w*)\s*=(.*)\z/)&.captures }
+        .select { |key, _| used.include?(key) }.to_h.to_h do |key, value| # the last line of a key wins, as in dotenv
           value = value.strip
-          value = value =~ /\A(["'])(.*)\1\z/ ? $2 : value.sub(/\s+#.*\z/, "")
-          raise Error, "#{PATH}: #{path} sets #{key} to a value that is not a host name or port" unless value.match?(/\A[\w.-]*\z/)
+          value = value =~ /\A(["'])(.*?)\1\s*(?:#.*)?\z/ ? $2 : value.sub(/#.*\z/, "").strip
+          next [ key, nil ] if value.empty?
+          raise Error, "#{PATH}: #{path} sets #{key} to #{value.inspect}, which is not a port number" unless value.match?(/\A\d{1,5}\z/) && (1..65_535).cover?(value.to_i)
 
           [ key, value ]
-        end
+        end.compact
+    rescue SystemCallError, ArgumentError => error
+      raise Error, "#{PATH}: cannot read #{path}: #{error.message}"
+    end
+
+    def check_environment(name, settings)
+      url = settings["url"]
+      raise Error, "#{PATH}: environments.#{name}.url must be an http(s) URL" unless url.nil? || Config.http_url?(url)
+
+      check = settings["healthcheck"]
+      unless check.nil? || (check.is_a?(String) && (check.start_with?("/") || Config.http_url?(check)))
+        raise Error, "#{PATH}: environments.#{name}.healthcheck must be a path starting with / or an http(s) URL"
+      end
+      settings
     end
 
     def validate
-      environments.each do |name, settings|
-        next if settings["unresolved"]
-
-        url = settings["url"]
-        raise Error, "#{PATH}: environments.#{name}.url must be an http(s) URL" unless url.nil? || Config.http_url?(url)
-
-        check = settings["healthcheck"]
-        unless check.nil? || (check.is_a?(String) && (check.start_with?("/") || Config.http_url?(check)))
-          raise Error, "#{PATH}: environments.#{name}.healthcheck must be a path starting with / or an http(s) URL"
-        end
-      end
+      environments.each { |name, settings| check_environment(name, settings) unless settings["unresolved"] }
       raise Error, "#{PATH}: assessment must be ci or local" unless ASSESSMENTS.include?(assessment)
       default = verification["environment"]
       raise Error, "Unknown environment #{default.inspect}; #{PATH} defines: #{environments.keys.join(", ")}" if default && !environments.key?(default)

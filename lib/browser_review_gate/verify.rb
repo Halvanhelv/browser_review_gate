@@ -66,7 +66,7 @@ module BrowserReviewGate
       environment = status["environment"] || {}
       "#{environment["url"]} serves #{environment["served_revision"]}, not this checkout's HEAD (#{status["local_head"]}). " \
         "The app must run from this checkout#{environment["start_command"] ? " (#{environment["start_command"]})" : ""}: ask the person " \
-        "to restart it, unless the project's rules say how you may do it yourself. Then run verify again."
+        "to restart it, unless the project's rules say how you may do it yourself. Nothing was published: run verify again."
     end
 
     def self.run_instructions(status)

@@ -164,6 +164,8 @@ module BrowserReviewGate
       case argv
       in [ "git", "rev-parse", "--show-toplevel" ] then "/repo\n"
       in [ "git", "-C", _, "rev-parse", "HEAD" ] then respond_to?(:head) ? head : raise(Error, "no HEAD")
+      in [ "git", "-C", _, "remote" ] then respond_to?(:remotes) ? remotes : ""
+      in [ "git", "-C", _, "show-ref", "--verify", "--hash", _ ] then raise(Error, "no origin/HEAD")
       in [ "gh", "--version" ] | [ "gh", "auth", "status" ] then @gh ? "ok" : raise(Error, "gh is not installed")
       in [ "gh", "api", path, "--jq", ".permissions.push" ] then @push
       in [ "gh", "api", path, "--jq", ".default_branch" ] then "main"

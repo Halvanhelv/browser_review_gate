@@ -80,7 +80,7 @@ environments:
     url: "http://localhost:${APP_PORT:-3000}"  # what the agent opens; ${NAME} / ${NAME:-default} from ENV or env_file
     healthcheck: "/up"               # path on url, or a full URL; what verify/doctor ask
     start_command: "bin/dev"         # what the person runs; nothing starts the app automatically
-    env_file: "tmp/app.env"          # optional: KEY=VALUE lines for ${...} in url and healthcheck
+    env_file: "tmp/app.env"          # optional: KEY=VALUE port numbers for ${...} in url and healthcheck
     sign_in: "Use the seed accounts from db/seeds.rb"
   staging:
     url: "https://staging.example.com"
@@ -144,8 +144,8 @@ Off by default. A report is the agent's account; `provenance.trace` lets the gem
 
    It adds `X-App-Revision: <HEAD SHA>` to every response and follows new commits without a restart. Any other way of sending the header works too; name it in `provenance.revision_header`.
 
-   `verify` and `status` read the header before a run too, whatever `trace` is: when the app names another commit than the checkout's HEAD, the outcome is `serve_local_head` instead of a run, so an agent never tests code it did not check out. The agent asks the person to restart the app from its checkout, unless the project's instructions or rules say how it may do that itself.
-2. Set `provenance.trace` to `warn` (results shown in the PR) or `require` (a passing case counts only with a verified trace). `doctor` checks that the app sends the header and that it matches the checkout.
+   `verify` and `status` read the header before a run too, whatever `trace` is, for an environment with a `start_command` (an app started from the checkout): when the app names another commit than the checkout's HEAD, the outcome is `serve_local_head` instead of a run, so an agent never tests code it did not check out. The agent asks the person to restart the app from its checkout, unless the project's instructions or rules say how it may do that itself.
+2. Set `provenance.trace` to `warn` (results shown in the PR) or `require` (a passing case counts only with a verified trace). `doctor` checks that the app sends the header and, for an app started from the checkout, that it matches the checkout.
 3. The agent records a trace per case and lists it as `evidence.trace`: a Playwright `trace.zip`, the `.network` log Playwright MCP writes with `browser_start_tracing`/`browser_stop_tracing` (start the MCP server with `--caps devtools`), or a HAR network log (`.har`). HAR is a standard format that Playwright, Chrome DevTools ("Save all as HAR") and many other tools write, so the check does not need Playwright itself. A browser tool that can save neither cannot satisfy `require`; `doctor` and `verify` warn about it before a run.
 
 When the run is published, the gem opens each trace (a zip, or HAR JSON; read in memory with size, entry and compression-ratio caps, no extra dependency) and checks its network log: a response carried the revision header with the tested commit, the case's page was requested, and the request times fall within `started_at`..`finished_at` (± `clock_skew_seconds`). The PR shows "trace verified" or what was wrong.
@@ -210,7 +210,7 @@ Set `provider` to `claude-cli`, `anthropic`, `openai` or `gemini` to choose expl
 ## Security
 
 - The workflow runs on `pull_request_target` from the base branch with `contents: read`, `issues: write`, `pull-requests: write` and `statuses: write`. PR code is never checked out or executed; the diff is read through the API as data. Only the PR number reaches the shell.
-- Settings, rules and the policy are read from the base branch in CI, so a PR cannot change the rules of its own assessment. Local commands read the settings from `origin/HEAD` when it has them, so a PR branch cannot point the agent at another URL or loosen the policy for its own run (`settings_source` in `verify --json` says which was used).
+- Settings, rules and the policy are read from the base branch in CI, so a PR cannot change the rules of its own assessment. Local commands read the settings from `origin/HEAD`, so a PR branch cannot point the agent at another host (only a port from `env_file`, when the settings name one) or loosen the policy for its own run (`settings_source` in `verify --json` says which was used); the checkout's are used only when there is no `origin` or `origin/HEAD` has no settings file. Without `origin/HEAD` they stop with an error: run `git remote set-head origin --auto` (in a single-branch clone, first `git remote set-branches --add origin <default branch> && git fetch origin`). `doctor` checks the environments of those same settings. The project rules (`rules.md`) and every other instruction the agent reads locally come from the checkout, like the code it runs; an agent verifying an untrusted branch should treat them as that branch's.
 - The assessing model gets the PR as escaped data with no tools and answers in a fixed JSON schema; the gem validates the answer and does every write. An invalid answer or a failed call keeps review on hold.
 - The decision comment counts only from `github-actions[bot]`; a report counts only from someone with push access. Anyone else's comments are ignored as evidence.
 - Reports are validated strictly; evidence paths are confined to the report directory, symbolic links are refused, file types are checked by content, and logged URLs and messages are scrubbed.

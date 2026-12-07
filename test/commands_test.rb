@@ -162,7 +162,7 @@ module BrowserReviewGate
     def test_doctor_checks_the_revision_header_when_traces_are_checked
       root = Dir.mktmpdir
       FileUtils.mkdir_p(File.join(root, ".github"))
-      File.write(File.join(root, Config::PATH), "environments:\n  local:\n    url: http://localhost:3000\nprovenance:\n  trace: require\n")
+      File.write(File.join(root, Config::PATH), "environments:\n  local:\n    url: http://localhost:3000\n    start_command: bin/dev\nprovenance:\n  trace: require\n")
       shell = DoctorShell.new
       shell.define_singleton_method(:head) { "a" * 40 }
       status = ->(served) { Doctor.new(root: root, shell: shell, github: FakeGitHub.new, probe: ->(_url) { true }, header_probe: ->(_url, _name) { served })
@@ -177,6 +177,9 @@ module BrowserReviewGate
         .checks.find { |check| check.name == "trace recording" }.status
       assert_equal "PASS", status.call("a" * 12)
       assert_equal "WARN", status.call("b" * 40)
+      File.write(File.join(root, Config::PATH), "environments:\n  local:\n    url: http://localhost:3000\nprovenance:\n  trace: require\n")
+      assert_equal "PASS", status.call("b" * 40), "a deployed environment serves what was deployed"
+      assert_equal "FAIL", status.call("v2.3.1"), "traces cannot be checked against a header that is not a commit"
     end
 
     def test_doctor_names_a_missing_waiver_label_and_how_to_create_it
@@ -201,6 +204,18 @@ module BrowserReviewGate
       assert_equal "FAIL", checks.find { |check| check.name == "settings" }.status
       assert_equal "FAIL", checks.find { |check| check.name == "gh" }.status
       assert_includes Doctor.text(checks), "fix:"
+    end
+
+    def test_doctor_fails_when_local_commands_cannot_read_the_default_branch_settings
+      root = Dir.mktmpdir
+      Installer.new(root: root, log: StringIO.new, agents: [ "claude" ]).install
+      shell = DoctorShell.new
+      check = ->(doctor_shell) { Doctor.new(root: root, shell: doctor_shell, github: FakeGitHub.new, probe: ->(_url) { false }).checks.find { |item| item.name == "default branch settings" } }
+
+      assert_equal "PASS", check.call(shell).status
+      shell.define_singleton_method(:remotes) { "origin\n" }
+      assert_equal "FAIL", check.call(shell).status
+      assert_includes check.call(shell).message, "git remote set-head origin --auto"
     end
 
     private

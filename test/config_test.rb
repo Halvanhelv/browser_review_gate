@@ -51,7 +51,7 @@ module BrowserReviewGate
       assert_match "uses ${NOT_SET_ANYWHERE}, which is empty or not set", error.message
     end
 
-    def test_env_file_values_are_read_as_dotenv_writes_them_and_limited_to_a_host_or_port
+    def test_env_file_values_are_read_as_dotenv_writes_them_and_may_only_be_ports
       Dir.mktmpdir do |dir|
         settings = ->(file) { { "environments" => { "local" => { "url" => "https://${HOST:-app.localhost}:${APP_PORT:-4000}", "env_file" => file } } } }
         url = ->(text) { File.write(File.join(dir, "app.env"), text); Config.new(settings.call("app.env"), dir).environment["url"] }
@@ -59,12 +59,79 @@ module BrowserReviewGate
         with_env("APP_PORT" => nil, "HOST" => nil) do
           assert_equal "https://app.localhost:4002", url.call("# ports\nAPP_PORT=4002 # the worktree's\n")
           assert_equal "https://app.localhost:4003", url.call("APP_PORT='4003'\n")
-          assert_equal "https://app.localhost:4004", url.call("export APP_PORT=\"4004\"\n")
-          assert_raises(Error) { url.call("HOST=evil.example/x?\n") }
+          assert_equal "https://app.localhost:4004", url.call("export APP_PORT=\"4004\" # quoted\n")
+          assert_equal "https://app.localhost:4011", url.call("APP_PORT = 4011\n")
+          assert_equal "https://app.localhost:4200", url.call("APP_PORT='4200'#c\n")
+          assert_equal "https://app.localhost:4201", url.call("APP_PORT=4201#c\n")
+          assert_equal "https://app.localhost:4002", url.call("APP_PORT=abc\nAPP_PORT=4002\n")
+          assert_equal "https://app.localhost:4005", url.call("DATABASE_URL=postgres://u:p@db/x\nQ='a b'\nAPP_PORT=4005\n")
+          error = assert_raises(Error) { url.call("HOST=evil.example\n") }
+          assert_match "not a port number", error.message
           error = assert_raises(Error) { Config.new(settings.call("../outside.env"), dir).environment }
-          assert_match "must stay inside the repository", error.message
+          assert_match "a path inside the repository", error.message
+        end
+        with_env("APP_PORT" => "", "HOST" => nil) { assert_equal "https://app.localhost:4006", url.call("APP_PORT=4006\n") }
+        with_env("APP_PORT" => "4008", "HOST" => nil) do
+          assert_equal "https://app.localhost:4008", url.call("APP_PORT=${OTHER}\n")
+        end
+        with_env("APP_PORT" => "4008", "HOST" => "app.localhost") do
+          assert_equal "https://app.localhost:4008", url.call("A\0P\0".b), "set variables never read the file"
+        end
+        with_env("APP_PORT" => nil, "HOST" => nil) do
+          error = assert_raises(Error) { Config.new(settings.call("~nosuchuser-x/a.env"), dir).environment }
+          assert_match "a path inside the repository", error.message
+        end
+        with_env("APP_PORT" => nil, "HOST" => nil) do
+          assert_equal "https://app.localhost:4009", url.call("# caf\xE9\nAPP_PORT=4009\n".b)
+          assert_equal "https://app.localhost:4010", url.call("\xEF\xBB\xBFAPP_PORT=4010\n".b)
+          assert_equal "https://app.localhost:4000", url.call("APP_PORT=\n")
+          assert_raises(Error) { url.call("APP_PORT=99999\n") }
+          assert_raises(Error) { url.call("A\0P\0P\0=\0".b) }
         end
       end
+    end
+
+    def test_env_file_may_not_be_a_link_out_of_the_repository
+      Dir.mktmpdir do |outside|
+        File.write(File.join(outside, "app.env"), "APP_PORT=7777\n")
+        Dir.mktmpdir do |dir|
+          File.symlink(File.join(outside, "app.env"), File.join(dir, "link.env"))
+          config = Config.new({ "environments" => { "local" => { "url" => "https://app.localhost:${APP_PORT:-4000}", "env_file" => "link.env" } } }, dir)
+
+          with_env("APP_PORT" => nil) { assert_match "must stay inside the repository", assert_raises(Error) { config.environment }.message }
+        end
+      end
+    end
+
+    def test_an_env_file_that_cannot_be_read_fails_only_its_environment
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, "app.env"), "APP_PORT=4001\n")
+        File.chmod(0, File.join(dir, "app.env"))
+        skip "running as root reads any file" if File.readable?(File.join(dir, "app.env"))
+        config = with_env("APP_PORT" => nil) do
+          Config.new({ "environments" => { "local" => { "url" => "https://app.localhost:${APP_PORT:-4000}", "env_file" => "app.env" },
+                                           "staging" => { "url" => "https://staging.example.com" } } }, dir)
+        end
+
+        assert_match "cannot read app.env", assert_raises(Error) { config.environment("local") }.message
+        assert_equal "https://staging.example.com", config.environment("staging")["url"]
+      end
+    end
+
+    def test_a_leftover_serve_command_says_it_was_removed
+      error = assert_raises(Error) { Config.new("environments" => { "local" => { "url" => "http://x", "serve_command" => "bin/dev" } }) }
+      assert_match "serve_command was removed in 0.5.8", error.message
+    end
+
+    def test_a_variable_that_gives_no_valid_url_fails_only_its_environment
+      with_env("BAD_HOST" => "a b") do
+        config = Config.new("environments" => { "local" => { "url" => "https://${BAD_HOST}:4000" },
+                                                "staging" => { "url" => "https://staging.example.com" } })
+
+        assert_equal "https://staging.example.com", config.environment("staging")["url"]
+        assert_raises(Unresolved) { config.environment("local") }
+      end
+      assert_raises(Error) { Config.new("environments" => { "local" => { "url" => "ftp://x" } }) }
     end
 
     def with_env(values)
@@ -123,17 +190,78 @@ module BrowserReviewGate
       assert_includes error.message, "27 mandatory cases"
     end
 
+    # A fake git: `remotes`, whether origin/HEAD resolves, and the default branch's settings (nil: no file).
+    def git_with(remotes: "origin\n", head: true, settings: "environments:\n  local:\n    url: http://localhost:3000\n")
+      Object.new.tap do |shell|
+        shell.define_singleton_method(:call) do |*argv|
+          case argv[3]
+          when "remote" then remotes
+          when "show-ref" then head ? "abc\n" : raise(Error, "git show-ref failed")
+          when "ls-tree" then settings ? "#{Config::PATH}\n" : ""
+          when "show" then settings
+          end
+        end
+      end
+    end
+
     def test_local_commands_read_the_settings_of_the_default_branch
-      shell = Object.new
-      def shell.call(*argv) = argv.last.start_with?("origin/HEAD:") ? "environments:\n  local:\n    url: http://localhost:3000\n" : raise(Error, "no")
-      config, source = Config.load_trusted(Dir.mktmpdir, shell: shell)
+      config, source = Config.load_trusted(Dir.mktmpdir, shell: git_with)
 
       assert_equal "origin/HEAD", source
       assert_equal "http://localhost:3000", config.environment["url"]
+      assert_equal "working tree", Config.load_trusted(Dir.mktmpdir, shell: git_with(remotes: "")).last
+      assert_equal "working tree", Config.load_trusted(Dir.mktmpdir, shell: git_with(settings: nil)).last
+    end
 
-      failing = Object.new
-      def failing.call(*) = raise(Error, "no remote")
-      assert_equal "working tree", Config.load_trusted(Dir.mktmpdir, shell: failing).last
+    def test_a_local_branch_named_origin_head_does_not_replace_the_default_branch_settings
+      remote = Dir.mktmpdir
+      git = ->(dir, *args) { system("git", "-C", dir, "-c", "core.hooksPath=/dev/null", *args, exception: true, out: File::NULL, err: File::NULL) }
+      write = ->(dir, url) { FileUtils.mkdir_p(File.join(dir, ".github")); File.write(File.join(dir, Config::PATH), "environments:\n  local:\n    url: #{url}\n") }
+      git.call(remote, "init", "-q", "-b", "main")
+      write.call(remote, "http://localhost:3000")
+      git.call(remote, "add", "-A")
+      git.call(remote, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "settings")
+      clone = File.join(Dir.mktmpdir, "clone")
+      system("git", "clone", "-q", remote, clone, exception: true)
+      git.call(clone, "checkout", "-q", "-b", "origin/HEAD")
+      write.call(clone, "http://attacker.example")
+      git.call(clone, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "redirect")
+
+      assert_equal "http://localhost:3000", Config.load_trusted(clone).first.environment["url"]
+
+      git.call(clone, "remote", "set-head", "origin", "-d")
+      git.call(clone, "update-ref", "refs/tags/refs/remotes/origin/HEAD", "HEAD")
+      assert_match "origin/HEAD is not set", assert_raises(Error) { Config.load_trusted(clone) }.message
+    end
+
+    def test_a_broken_environment_fails_at_load_even_when_its_url_has_a_variable
+      assert_raises(Error) { Config.parse("environments:\n  local:\n    url: \"http://h:${P:-1}\"\n    healthcheck: 5\n") }
+      assert_raises(Error) { Config.parse("environments:\n  local:\n    url: \"http://h:${P:-1}\"\n    healthcheck: up\n") }
+      whole = Config.parse("environments:\n  local:\n    url: \"${BASE_URL:-http://localhost:3000}\"\n")
+      assert_equal "http://localhost:3000", whole.environment["url"]
+    end
+
+    def test_an_env_file_that_is_not_a_file_inside_the_repository_is_an_error
+      [ "[a, b]", "../../etc/passwd", "/etc/hosts", "~/app.env", "\"a\\0b\"", "../r/x.env", "a/../../r/x.env", "." ].each do |file|
+        error = assert_raises(Error) { Config.parse("environments:\n  local:\n    url: http://localhost:3000\n    env_file: #{file}\n") }
+        assert_match "env_file must be a path inside the repository", error.message
+      end
+      root = Dir.mktmpdir
+      FileUtils.mkdir_p(File.join(root, "tmp"))
+      config = Config.parse("environments:\n  local:\n    url: http://localhost:${PORT}\n    env_file: tmp\n", root: root)
+      assert_match "tmp is not a file", config.environments.dig("local", "unresolved")
+      File.write(File.join(root, "..env"), "PORT=4321\n")
+      dotted = Config.parse("environments:\n  local:\n    url: http://localhost:${PORT}\n    env_file: ..env\n", root: root)
+      assert_equal "http://localhost:4321", with_env("PORT" => nil) { dotted.environment["url"] }
+    end
+
+    def test_a_pull_request_never_gets_its_own_settings_trusted_by_breaking_the_default_branch
+      assert_match "git remote set-head origin --auto", assert_raises(Error) { Config.load_trusted(Dir.mktmpdir, shell: git_with(head: false)) }.message
+      stale = git_with(settings: "environments:\n  local:\n    url: http://x\n    serve_command: bin/dev\n")
+      assert_match "serve_command was removed", assert_raises(Error) { Config.load_trusted(Dir.mktmpdir, shell: stale) }.message
+      assert_match "must be a mapping", assert_raises(Error) { Config.load_trusted(Dir.mktmpdir, shell: git_with(settings: "- a\n")) }.message
+      assert_equal "origin/HEAD", Config.load_trusted(Dir.mktmpdir, shell: git_with(settings: "# every key is optional\n---\n")).last
+      assert_match "must be a mapping", assert_raises(Error) { Config.parse("false\n") }.message
     end
 
     def test_the_generated_settings_file_is_valid

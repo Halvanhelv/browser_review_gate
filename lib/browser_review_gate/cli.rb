@@ -182,8 +182,10 @@ module BrowserReviewGate
       0
     end
 
-    # The gate runs even when the assessment failed: an unknown decision keeps review closed.
+    # The gate runs even when the assessment failed: an unknown decision keeps review closed. Settings come from the
+    # checkout, which pull_request_target makes the base branch (it has no origin/HEAD for load_trusted).
     def ci
+      @config ||= Config.load(root)
       number = pr_number!
       pull_request = github.pull_request(number)
       if config.skip?(author: pull_request.dig("user", "login"), branch: pull_request.dig("head", "ref"))

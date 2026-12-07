@@ -35,9 +35,10 @@ module BrowserReviewGate
       gem_executable
       repository
       config = configuration
+      trusted = trusted_configuration
       gh_ready = github_cli
       repository_access if gh_ready
-      environments(config) if config
+      environments(trusted) if trusted
       agents(config)
       browser_tools(config)
       workflow(config) if config
@@ -102,6 +103,16 @@ module BrowserReviewGate
       nil
     end
 
+    # Local commands read the settings the default branch has, which may differ from the checkout's or not load at all.
+    def trusted_configuration
+      trusted, source = Config.load_trusted(@root, shell: @shell)
+      add("default branch settings", "PASS", "local commands read the settings in #{source}")
+      trusted
+    rescue Error => error
+      add("default branch settings", "FAIL", error.message, "Fix #{Config::PATH} on the default branch, or origin/HEAD")
+      nil
+    end
+
     def github_cli
       unless run("gh", "--version")
         add("gh", "FAIL", "the GitHub CLI is not installed", "Install gh: https://cli.github.com")
@@ -138,7 +149,7 @@ module BrowserReviewGate
         url = Status.healthcheck_url(settings.merge("name" => name))
         if @probe.call(url)
           add("environment #{name}", "PASS", "answers at #{url}")
-          revision_header(config, name, settings["url"])
+          revision_header(config, name, settings)
         else
           add("environment #{name}", "WARN", "does not answer at #{url}",
             settings["start_command"] ? "Start it with #{settings["start_command"]} before a run" : "Make it reachable from where the agent runs")
@@ -147,17 +158,19 @@ module BrowserReviewGate
     end
 
     # With trace checks on, a run can only count when the app names the commit it serves.
-    def revision_header(config, name, url)
+    def revision_header(config, name, settings)
+      url = settings["url"]
       mode = config.provenance["trace"]
       return if mode == "off"
 
       header = config.provenance["revision_header"]
-      served = @header_probe.call(url, header).to_s.strip.downcase
+      served = @header_probe.call(url, header).to_s.strip.downcase[/\A\h{7,40}\z/].to_s # as traces and status read it
       head = run("git", "-C", @root, "rev-parse", "HEAD").to_s.strip
       label = "revision header #{name}"
       fix = "Add `config.middleware.use BrowserReviewGate::RevisionHeader` to config/environments/development.rb"
-      return add(label, mode == "require" ? "FAIL" : "WARN", "#{url} sends no #{header} header; traces cannot be checked", fix) if served.empty?
+      return add(label, mode == "require" ? "FAIL" : "WARN", "#{url} sends no commit SHA in a #{header} header; traces cannot be checked", fix) if served.empty?
       return add(label, "PASS", "#{header} matches the checked-out commit") if !head.empty? && head.start_with?(served)
+      return add(label, "PASS", "#{header} is sent (#{served[0, 12]}); a deployed environment serves what was deployed") unless settings["start_command"]
 
       add(label, "WARN", "#{header} is #{served[0, 12]}, the checkout is at #{head[0, 12]}",
         "Serve the checked-out code (restart the server, or run it from this worktree)")

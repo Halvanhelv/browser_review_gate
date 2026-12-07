@@ -27,9 +27,10 @@ module BrowserReviewGate
       result["assessment"] = @config.assessment
       result["project_rules"] = Prompts::RULES if @prompts.rules
       result["environment"] = environment_details(environment)
+      raise Error, result["environment"]["unresolved"] if RUN_STEPS.include?(result["next"]) && result["environment"]["unresolved"]
       result["policy"] = @config.policy
       result["report"] = report_instructions
-      # The agent never starts the app itself: a person decides what runs on their machine.
+      # The app does not answer: the agent asks the person to start it, unless the project rules let it do so itself.
       result["next"] = "ask_to_start_app" if RUN_STEPS.include?(result["next"]) && result["environment"]["reachable"] == false
       # The app answers, but names another commit: a run there would test the wrong code.
       result["next"] = "serve_local_head" if RUN_STEPS.include?(result["next"]) && other_revision?(result)
@@ -123,13 +124,14 @@ module BrowserReviewGate
 
       details = environment.slice("name", "url", "healthcheck", "start_command", "sign_in")
       details["reachable"] = environment["url"] ? @probe.call(Status.healthcheck_url(environment)) : nil
-      details["served_revision"] = @revision_probe.call(Status.healthcheck_url(environment)) if details["reachable"]
+      details["served_revision"] = @revision_probe.call(Status.healthcheck_url(environment)) if details["reachable"] && environment["start_command"]
       details
+    rescue Unresolved => error
+      { "name" => name || @config.verification["environment"], "reachable" => nil, "unresolved" => error.message }
     end
 
-    # Read as TraceCheck reads it: a short SHA counts, and a value that is not a SHA is not a revision.
-    # An app that sends none is taken at its word, as before the header existed. Only an app started from the
-    # checkout (one with a start_command) must serve its HEAD: a deployed environment serves what was deployed.
+    # Only an app started from the checkout (with a start_command) must serve its HEAD. A short SHA counts; no header,
+    # or one that is not a SHA, is taken at its word.
     def other_revision?(result)
       return false unless result["environment"]["start_command"]
 

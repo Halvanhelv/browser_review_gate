@@ -196,6 +196,16 @@ module BrowserReviewGate
       assert_equal "run_and_publish", status.call(OLD).fetch("next"), "a deployed environment serves what was deployed"
     end
 
+    def test_an_unresolved_environment_stops_only_a_run
+      config = Config.new("environments" => { "local" => { "url" => "http://localhost:${NOT_SET_ANYWHERE}" } })
+      status = ->(github) { Status.new(github: github, config: config, shell: FakeShell.new, probe: ->(_url) { true }).to_h(123) }
+
+      assert_match "NOT_SET_ANYWHERE", assert_raises(Error) { status.call(FakeGitHub.new(comments: [ assessment_comment ])) }.message
+      result = status.call(FakeGitHub.new)
+      refute_includes Status::RUN_STEPS, result.fetch("next")
+      assert_match "NOT_SET_ANYWHERE", result.dig("environment", "unresolved")
+    end
+
     def test_shell_output_is_utf8_whatever_the_locale
       before = Encoding.default_external
       Encoding.default_external = Encoding::US_ASCII

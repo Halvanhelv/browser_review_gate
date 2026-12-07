@@ -8,6 +8,8 @@ require_relative "browser_review_gate/version"
 # and publishes what it observed.
 module BrowserReviewGate
   Error = Class.new(StandardError)
+  # An environment whose URL names a variable that is missing or gives no valid URL.
+  Unresolved = Class.new(Error)
 
   # URL-safe Base64 without padding, for the data kept in PR comment markers. Uses nothing outside the
   # core, so the executable also runs from a plain copy of this directory.

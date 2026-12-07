@@ -7,9 +7,10 @@
 # Where the app runs for a browser run. The agent opens `url`; `healthcheck` (a path on `url`, or a
 # full URL) is what `verify`, `status` and `doctor` ask to see whether the app answers. Nobody starts
 # the app automatically: `start_command` is what the person runs. url and healthcheck may use ${NAME} or
-# ${NAME:-default}, read from the environment or from `env_file` (KEY=VALUE lines, relative to the repository
-# root): an app whose port differs per checkout, such as one app per git worktree for parallel agents. `sign_in` is a hint such as "use the
-# seed account from db/seeds.rb"; never put real credentials here, this file is in the repository.
+# ${NAME:-default}, read from the environment or from `env_file` (KEY=VALUE port numbers, relative to the
+# repository root), for an app whose port differs per checkout, such as one app per git worktree.
+# `sign_in` is a hint such as "use the seed account from db/seeds.rb"; never put real credentials here,
+# this file is in the repository.
 # A cloud agent cannot reach localhost: give it an environment with a URL it can reach (staging, a
 # preview deployment) and select it with `--environment`.
 environments:
