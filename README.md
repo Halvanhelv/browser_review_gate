@@ -11,6 +11,14 @@ AI agents now open a large share of pull requests, and green tests say little ab
 
 **What it is not.** The gem is an orchestration and enforcement layer. It does not drive a browser and ships no browser runtime: the agent does the run with Playwright, Chrome DevTools MCP or whatever browser tool it has. The gem decides what must be run, checks what the agent reports, and keeps review on hold until the report covers the change.
 
+## Who uses this and why it matters
+
+AI agents open more pull requests than reviewers can click through. browser_review_gate holds human review until an agent has run the change in a real browser and published what it observed. It works with Codex, Claude Code and Cursor, and CI can assess PRs with OpenAI, Anthropic or Gemini models.
+
+It runs on a private production Rails application, where it gates browser-visible pull requests. Between November 2026 and January 2027 it had 22 releases and about 8,800 RubyGems downloads (mirrors and bots included).
+
+I am the primary maintainer: I write the code, triage issues and publish releases. Bug reports and pull requests are welcome.
+
 ## Install
 
 ```sh
